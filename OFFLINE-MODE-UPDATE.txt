@@ -1,0 +1,36 @@
+KHALID NETWORKS STAFF APP - OFFLINE MODE UPDATE
+Version: 1.2.0+4
+
+What was added
+- Last successful staff snapshot is cached locally for offline use.
+- Assigned bills, villages and packages remain available when internet is unavailable.
+- Bill collections can be saved offline and the existing customer receipt can be printed immediately.
+- Package changes can be saved offline and the existing package-change receipt can be printed immediately.
+- New connections can be saved offline.
+- Offline requests use a stable request key and sync through the existing submit_request API when internet returns.
+- After sync, requests continue through the existing admin approval/rejection workflow.
+- Auto sync runs when connectivity returns and when the app resumes; manual Sync Now is also available.
+- A queued request is never treated as admin-approved just because it synced.
+- Server validation errors are retained as Needs Review instead of being silently discarded.
+- A bill with an offline request waiting to sync is protected from a second conflicting offline request.
+
+Receipt safety
+- lib/core/thermal_printer.dart was NOT changed.
+- Customer-facing receipt layout/text remains the existing receipt implementation.
+- Offline collection/package requests build the same receipt data shape and reuse the existing receipt screen/printer.
+
+Backend safety
+- No server PHP/API/database files are included or changed by this update.
+- Existing online submit_request behavior remains in use.
+- Existing admin approval flow remains authoritative for official posting.
+
+New Flutter dependencies
+- shared_preferences: local cached snapshot and offline queue
+- connectivity_plus: reconnect detection
+
+Before building
+Run:
+  flutter clean
+  flutter pub get
+
+Then build normally.

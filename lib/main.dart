@@ -15,12 +15,13 @@ class KhalidNetworksStaffApp extends StatefulWidget {
   State<KhalidNetworksStaffApp> createState() => _KhalidNetworksStaffAppState();
 }
 
-class _KhalidNetworksStaffAppState extends State<KhalidNetworksStaffApp> {
+class _KhalidNetworksStaffAppState extends State<KhalidNetworksStaffApp> with WidgetsBindingObserver {
   late final AppController controller;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     controller = AppController()..addListener(_refresh);
     controller.initialize();
   }
@@ -30,7 +31,15 @@ class _KhalidNetworksStaffAppState extends State<KhalidNetworksStaffApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && controller.signedIn) {
+      controller.syncPending().then((_) => controller.refresh());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_refresh);
     controller.dispose();
     super.dispose();

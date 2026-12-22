@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:cross_file/cross_file.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:print_bluetooth_thermal/print_bluetooth_thermal.dart';
 import '../core/app_controller.dart';
@@ -17,6 +21,41 @@ String shortMonthLabel(dynamic value) {
   const names = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   if (month < 1 || month > 12) return raw;
   return '${names[month]} ${m.group(1)}';
+}
+
+
+String normalizeCustomerPhone(String raw) {
+  var digits = raw.replaceAll(RegExp(r'\D'), '');
+  if (digits.startsWith('0092')) digits = '0${digits.substring(4)}';
+  if (digits.startsWith('92') && digits.length >= 12) digits = '0${digits.substring(2)}';
+  if (digits.startsWith('3') && digits.length == 10) digits = '0$digits';
+  return digits;
+}
+
+bool validCustomerPhone(String raw) => RegExp(r'^03\d{9}$').hasMatch(normalizeCustomerPhone(raw));
+
+
+bool boolValue(dynamic value) {
+  if (value is bool) return value;
+  final raw = '${value ?? ''}'.trim().toLowerCase();
+  return raw == '1' || raw == 'true' || raw == 'yes';
+}
+
+String receiptTitleCase(dynamic value) {
+  final raw = '${value ?? ''}'.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (raw.isEmpty) return '';
+  return raw.split(' ').map((part) {
+    if (part.isEmpty) return part;
+    return '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}';
+  }).join(' ');
+}
+
+String receiptDateLabel(dynamic value) {
+  final raw = '${value ?? ''}'.trim();
+  if (raw.isEmpty) return '';
+  final iso = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(raw);
+  if (iso == null) return raw;
+  return '${iso.group(3)}-${iso.group(2)}-${iso.group(1)}';
 }
 
 class HomeShell extends StatefulWidget {
@@ -69,6 +108,33 @@ class PageHeader extends StatelessWidget {
         Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: navy)),
         const SizedBox(height: 3),
         Text(subtitle, style: const TextStyle(color: Color(0xFF71809B))),
+        if (controller.isOffline || controller.pendingSyncCount > 0 || controller.needsReviewCount > 0) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            if (controller.isOffline)
+              const StatusPill('Offline mode', color: orange),
+            if (controller.pendingSyncCount > 0)
+              StatusPill('${controller.pendingSyncCount} pending sync', color: blue),
+            if (controller.needsReviewCount > 0)
+              StatusPill('${controller.needsReviewCount} needs review', color: red),
+            if (!controller.isOffline && controller.pendingSyncCount > 0)
+              InkWell(
+                onTap: controller.syncing ? null : controller.syncPending,
+                borderRadius: BorderRadius.circular(99),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (controller.syncing)
+                      const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    else
+                      const Icon(Icons.sync_rounded, size: 16, color: blue),
+                    const SizedBox(width: 4),
+                    Text(controller.syncing ? 'Syncing…' : 'Sync now', style: const TextStyle(color: blue, fontWeight: FontWeight.w800, fontSize: 12)),
+                  ]),
+                ),
+              ),
+          ]),
+        ],
       ])),
       ...actions,
     ]),
@@ -160,6 +226,24 @@ class _DashboardPageState extends State<DashboardPage> {
               ]),
             ),
             const SizedBox(height: 16),
+            if (c.isOffline || c.pendingSyncCount > 0 || c.needsReviewCount > 0) ...[
+              AppCard(
+                color: c.isOffline ? const Color(0xFFFFF7E8) : const Color(0xFFF0F7FF),
+                child: Row(children: [
+                  Container(width: 44, height: 44, decoration: BoxDecoration(color: (c.isOffline ? orange : blue).withOpacity(.12), borderRadius: BorderRadius.circular(15)), child: Icon(c.isOffline ? Icons.cloud_off_rounded : Icons.cloud_sync_rounded, color: c.isOffline ? orange : blue)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(c.isOffline ? 'Offline collections active' : 'Offline work waiting to sync', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: navy)),
+                    Text(c.isOffline
+                        ? '${c.pendingSyncCount} request(s) saved safely on this phone.'
+                        : '${c.pendingSyncCount} request(s) pending sync${c.needsReviewCount > 0 ? ' • ${c.needsReviewCount} need review' : ''}.', style: const TextStyle(color: Color(0xFF71809B))),
+                  ])),
+                  if (!c.isOffline && c.pendingSyncCount > 0)
+                    IconButton(tooltip: 'Sync now', onPressed: c.syncing ? null : c.syncPending, icon: c.syncing ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync_rounded, color: blue)),
+                ]),
+              ),
+              const SizedBox(height: 16),
+            ],
             GridView.count(
               crossAxisCount: 2,
               shrinkWrap: true,
@@ -213,17 +297,22 @@ class _BillsPageState extends State<BillsPage> {
             final amount = int.tryParse('${b['amount'] ?? 0}') ?? 0;
             final paid = int.tryParse('${b['paid'] ?? 0}') ?? 0;
             final totalDue = int.tryParse('${b['total_due'] ?? 0}') ?? 0;
+            final offlinePending = b['_offline_request_pending'] == true;
             return AppCard(
-              onTap: () async { final receipt = await showModalBottomSheet<Map<String,dynamic>>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => CollectionSheet(controller: widget.controller, bill: b)); if (receipt != null && context.mounted) { await showModalBottomSheet(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => ProvisionalReceiptSheet(controller: widget.controller, receipt: receipt)); } },
+              onTap: offlinePending ? null : () async { final receipt = await showModalBottomSheet<Map<String,dynamic>>(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => CollectionSheet(controller: widget.controller, bill: b)); if (receipt != null && context.mounted) { await showModalBottomSheet(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => ProvisionalReceiptSheet(controller: widget.controller, receipt: receipt)); } },
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [Expanded(child: Text('${b['name']}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: navy))), Text(money(totalDue > 0 ? totalDue : (amount - paid)), style: const TextStyle(color: red, fontWeight: FontWeight.w900))]),
+                if (b['_offline_request_pending'] == true) ...[
+                  const SizedBox(height: 7),
+                  const StatusPill('Saved offline • pending sync', color: blue),
+                ],
                 const SizedBox(height: 5),
                 Text('${b['village']} • Bill #${b['id']} • ${b['month']}', style: const TextStyle(color: Color(0xFF71809B))),
                 const SizedBox(height: 8),
                 Row(children: [
                   Expanded(child: Row(children:[const Icon(Icons.calendar_today_outlined, size: 16, color: Color(0xFF71809B)), const SizedBox(width: 5), Text('Due ${b['due']}', style: const TextStyle(color: Color(0xFF71809B)))])),
                   TextButton.icon(
-                    onPressed: () async {
+                    onPressed: offlinePending ? null : () async {
                       final receipt = await showModalBottomSheet<Map<String,dynamic>>(
                         context: context,
                         isScrollControlled: true,
@@ -263,6 +352,11 @@ class CollectionSheet extends StatefulWidget {
 
 class _CollectionSheetState extends State<CollectionSheet> {
   late final TextEditingController amount;
+  late final TextEditingController customerPhone;
+  late final TextEditingController customerName;
+  late final bool phoneWasMissing;
+  late final bool canEditCustomerName;
+  bool editingCustomerName = false;
   final reference = TextEditingController();
   String method = 'Cash';
   bool busy = false;
@@ -276,27 +370,50 @@ class _CollectionSheetState extends State<CollectionSheet> {
     final paid = int.tryParse('${widget.bill['paid'] ?? 0}') ?? 0;
     final due = totalDue > 0 ? totalDue : (total - paid);
     amount = TextEditingController(text: (due / 100).toStringAsFixed(2));
+    final existingPhone = '${widget.bill['phone'] ?? ''}'.trim();
+    phoneWasMissing = existingPhone.isEmpty;
+    customerPhone = TextEditingController(text: existingPhone);
+    customerName = TextEditingController(text: '${widget.bill['name'] ?? ''}'.trim());
+    canEditCustomerName = widget.bill.containsKey('can_staff_edit_name')
+        ? boolValue(widget.bill['can_staff_edit_name'])
+        : true;
   }
 
   @override
-  void dispose() { amount.dispose(); reference.dispose(); super.dispose(); }
+  void dispose() { amount.dispose(); customerPhone.dispose(); customerName.dispose(); reference.dispose(); super.dispose(); }
 
   Future<void> submit() async {
+    final originalName = '${widget.bill['name'] ?? ''}'.trim();
+    final correctedName = customerName.text.trim();
+    if (editingCustomerName && correctedName.isEmpty) {
+      setState(() => error = 'Customer name cannot be empty.');
+      return;
+    }
+    if (phoneWasMissing && !validCustomerPhone(customerPhone.text)) {
+      setState(() => error = 'Enter a valid 11-digit mobile number starting with 03.');
+      return;
+    }
     setState(() { busy = true; error = null; });
     try {
-      final result = await widget.controller.submitRequest({
+      final result = await widget.controller.submitOfflineCapableRequest({
         'kind': 'payment',
         'bill_id': widget.bill['id'],
         'amount': amount.text.trim(),
         'date': todayIso(),
         'method': method,
         'reference': reference.text.trim(),
-      });
-      final id = int.tryParse('${result['submitted_request_id'] ?? ''}');
+        if (phoneWasMissing) 'customer_phone': normalizeCustomerPhone(customerPhone.text),
+        if (editingCustomerName && correctedName != originalName) 'customer_name': correctedName,
+      }, bill: widget.bill);
       Map<String,dynamic>? receipt;
-      if (id != null) {
-        for (final item in widget.controller.collectionHistory) {
-          if (int.tryParse('${item['id']}') == id) { receipt = item; break; }
+      if (result['offline_queued'] == true && result['local_receipt'] is Map) {
+        receipt = Map<String,dynamic>.from(result['local_receipt']);
+      } else {
+        final id = int.tryParse('${result['submitted_request_id'] ?? ''}');
+        if (id != null) {
+          for (final item in widget.controller.collectionHistory) {
+            if (int.tryParse('${item['id']}') == id) { receipt = item; break; }
+          }
         }
       }
       if (mounted) Navigator.pop(context, receipt);
@@ -312,12 +429,41 @@ class _CollectionSheetState extends State<CollectionSheet> {
       Text('${widget.bill['name']}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: navy)),
       const SizedBox(height: 4),
       Text('${widget.bill['village']} • Bill #${widget.bill['id']} • ${widget.bill['month']}', style: const TextStyle(color: Color(0xFF71809B))),
+      if (canEditCustomerName) ...[
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => setState(() => editingCustomerName = !editingCustomerName),
+          icon: Icon(editingCustomerName ? Icons.close_rounded : Icons.edit_rounded),
+          label: Text(editingCustomerName ? 'Cancel name correction' : 'Correct customer name (one time)'),
+        ),
+        if (editingCustomerName) ...[
+          const SizedBox(height: 10),
+          TextField(
+            controller: customerName,
+            textCapitalization: TextCapitalization.words,
+            decoration: fieldDecoration('Correct customer name *', icon: Icons.badge_outlined),
+          ),
+          const SizedBox(height: 6),
+          const Text('Staff can correct this customer name only once. Any later name change must be done by admin.', style: TextStyle(fontSize: 12, color: Color(0xFF71809B))),
+        ],
+      ],
       const SizedBox(height: 20),
       Builder(builder: (_) { final current = (int.tryParse('${widget.bill['amount'] ?? 0}') ?? 0) - (int.tryParse('${widget.bill['paid'] ?? 0}') ?? 0); final previousBalance = int.tryParse('${widget.bill['previous_balance'] ?? 0}') ?? 0; final previousPending = int.tryParse('${widget.bill['previous_pending'] ?? 0}') ?? 0; final previousMonth = shortMonthLabel(widget.bill['previous_balance_month']); final totalDue = int.tryParse('${widget.bill['total_due'] ?? (current + previousBalance + previousPending)}') ?? (current + previousBalance + previousPending); return AppCard(color: const Color(0xFFF7F9FD), child: Column(children:[_InfoRow(icon:Icons.history_outlined,label:'Previous Balance',value:money(previousBalance)),if(previousBalance>0 && previousMonth.isNotEmpty)_InfoRow(icon:Icons.calendar_month_outlined,label:'Previous Balance Month',value:previousMonth),if(previousPending>0)_InfoRow(icon:Icons.history_toggle_off,label:'Previous Pending',value:money(previousPending)),_InfoRow(icon:Icons.receipt_long_outlined,label:'Current Bill',value:money(current)),_InfoRow(icon:Icons.account_balance_wallet_outlined,label:'Total Due',value:money(totalDue))])); }),
       const SizedBox(height: 12),
       TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: fieldDecoration('Amount received (PKR)', icon: Icons.payments_outlined)),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(value: method, decoration: fieldDecoration('Payment method'), items: ['Cash','Bank transfer','JazzCash','Easypaisa'].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(), onChanged: (v) => setState(() => method = v ?? 'Cash')),
+      if (phoneWasMissing) ...[
+        const SizedBox(height: 12),
+        TextField(
+          controller: customerPhone,
+          keyboardType: TextInputType.phone,
+          textInputAction: TextInputAction.next,
+          decoration: fieldDecoration('Mobile number *', hint: '03XX-XXXXXXX', icon: Icons.phone_android_rounded),
+        ),
+        const SizedBox(height: 6),
+        const Text('This customer has no mobile number. Add it once; it will be saved to the customer account after this request reaches the server.', style: TextStyle(fontSize: 12, color: Color(0xFF71809B))),
+      ],
       const SizedBox(height: 12),
       TextField(controller: reference, decoration: fieldDecoration('Reference (optional)', icon: Icons.numbers_outlined)),
       if (error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(error!, style: const TextStyle(color: red))),
@@ -339,6 +485,9 @@ class PackageUpgradeSheet extends StatefulWidget {
 class _PackageUpgradeSheetState extends State<PackageUpgradeSheet> {
   int? packageId;
   late final TextEditingController newAmount;
+  late final TextEditingController customerName;
+  late final bool canEditCustomerName;
+  bool editingCustomerName = false;
   final notes = TextEditingController();
   final reference = TextEditingController();
   String method = 'Cash';
@@ -350,16 +499,32 @@ class _PackageUpgradeSheetState extends State<PackageUpgradeSheet> {
     super.initState();
     final billAmount = int.tryParse('${widget.bill['amount'] ?? 0}') ?? 0;
     newAmount = TextEditingController(text: (billAmount / 100).toStringAsFixed(2));
+    customerName = TextEditingController(text: '${widget.bill['name'] ?? ''}'.trim());
+    canEditCustomerName = widget.bill.containsKey('can_staff_edit_name')
+        ? boolValue(widget.bill['can_staff_edit_name'])
+        : true;
   }
 
   @override
-  void dispose() { newAmount.dispose(); notes.dispose(); reference.dispose(); super.dispose(); }
+  void dispose() { newAmount.dispose(); customerName.dispose(); notes.dispose(); reference.dispose(); super.dispose(); }
 
   Future<void> submit() async {
+    final originalName = '${widget.bill['name'] ?? ''}'.trim();
+    final correctedName = customerName.text.trim();
+    if (editingCustomerName && correctedName.isEmpty) {
+      setState(() => error = 'Customer name cannot be empty.');
+      return;
+    }
     if (packageId == null) { setState(() => error = 'Select the new package.'); return; }
     setState(() { busy = true; error = null; });
     try {
-      final result = await widget.controller.submitRequest({
+      final selected = widget.controller.packages.where((p) => int.tryParse('${p['id']}') == packageId).toList();
+      final selectedPackage = selected.isEmpty
+          ? ''
+          : ('${selected.first['speed'] ?? ''}'.trim().isNotEmpty
+              ? '${selected.first['speed']}'
+              : '${selected.first['name'] ?? ''}');
+      final result = await widget.controller.submitOfflineCapableRequest({
         'kind': 'package_upgrade',
         'bill_id': widget.bill['id'],
         'package_id': packageId,
@@ -368,17 +533,24 @@ class _PackageUpgradeSheetState extends State<PackageUpgradeSheet> {
         'method': method,
         'reference': reference.text.trim(),
         'notes': notes.text.trim(),
-      });
-      final id = int.tryParse('${result['submitted_request_id'] ?? ''}');
+        if (editingCustomerName && correctedName != originalName) 'customer_name': correctedName,
+      }, bill: widget.bill, packageName: selectedPackage);
       Map<String,dynamic>? receipt;
-      if (id != null) {
-        for (final item in widget.controller.collectionHistory) {
-          if (int.tryParse('${item['id']}') == id) { receipt = item; break; }
+      if (result['offline_queued'] == true && result['local_receipt'] is Map) {
+        receipt = Map<String,dynamic>.from(result['local_receipt']);
+      } else {
+        final id = int.tryParse('${result['submitted_request_id'] ?? ''}');
+        if (id != null) {
+          for (final item in widget.controller.collectionHistory) {
+            if (int.tryParse('${item['id']}') == id) { receipt = item; break; }
+          }
         }
       }
       if (mounted) {
         Navigator.pop(context, receipt);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Package change receipt ready. Admin approval is pending for official posting.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['offline_queued'] == true
+            ? 'Package change saved offline. Receipt is ready and the request will sync automatically when internet returns.'
+            : 'Package change receipt ready. Admin approval is pending for official posting.')));
       }
     } on ApiException catch (e) { if (mounted) setState(() => error = e.message); }
     finally { if (mounted) setState(() => busy = false); }
@@ -396,6 +568,24 @@ class _PackageUpgradeSheetState extends State<PackageUpgradeSheet> {
         const Text('Change Package Request', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: navy)),
         const SizedBox(height: 5),
         Text('${widget.bill['name']} • Bill #${widget.bill['id']} • ${widget.bill['month']}', style: const TextStyle(color: Color(0xFF71809B))),
+        if (canEditCustomerName) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => setState(() => editingCustomerName = !editingCustomerName),
+            icon: Icon(editingCustomerName ? Icons.close_rounded : Icons.edit_rounded),
+            label: Text(editingCustomerName ? 'Cancel name correction' : 'Correct customer name (one time)'),
+          ),
+          if (editingCustomerName) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: customerName,
+              textCapitalization: TextCapitalization.words,
+              decoration: fieldDecoration('Correct customer name *', icon: Icons.badge_outlined),
+            ),
+            const SizedBox(height: 6),
+            const Text('Staff can correct this customer name only once. Any later name change must be done by admin.', style: TextStyle(fontSize: 12, color: Color(0xFF71809B))),
+          ],
+        ],
         const SizedBox(height: 16),
         AppCard(color: const Color(0xFFF7F9FD), child: Column(children: [
           _InfoRow(icon: Icons.wifi_outlined, label: 'Current package', value: '${widget.bill['customer_package'] ?? widget.bill['package'] ?? '—'}'),
@@ -450,11 +640,20 @@ class CollectionHistoryPage extends StatefulWidget {
 
 class _CollectionHistoryPageState extends State<CollectionHistoryPage> {
   String month = '';
+  String search = '';
+
   @override
   Widget build(BuildContext context) {
     final all = widget.controller.collectionHistory;
     final months = <String>{for (final r in all) '${(r['payload'] is Map ? r['payload']['month'] : '') ?? ''}'}.where((e)=>e.isNotEmpty).toList()..sort((a,b)=>b.compareTo(a));
-    final list = all.where((r) => month.isEmpty || (r['payload'] is Map && '${r['payload']['month']}' == month)).toList();
+    final q = search.trim().toLowerCase();
+    final list = all.where((r) {
+      final p = r['payload'] is Map ? Map<String,dynamic>.from(r['payload']) : <String,dynamic>{};
+      final matchesMonth = month.isEmpty || '${p['month'] ?? ''}' == month;
+      final customerName = '${r['customer_name'] ?? p['name'] ?? ''}'.trim().toLowerCase();
+      final matchesSearch = q.isEmpty || customerName.contains(q);
+      return matchesMonth && matchesSearch;
+    }).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Collection Receipts')),
       body: RefreshIndicator(
@@ -462,6 +661,21 @@ class _CollectionHistoryPageState extends State<CollectionHistoryPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
           children: [
+            TextField(
+              decoration: fieldDecoration('Search customer name', icon: Icons.search_rounded).copyWith(
+                hintText: 'Type customer name...',
+                suffixIcon: search.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () => setState(() => search = ''),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
+              textInputAction: TextInputAction.search,
+              onChanged: (v) => setState(() => search = v),
+            ),
+            const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: month,
               decoration: fieldDecoration('Month', icon: Icons.calendar_month_outlined),
@@ -469,7 +683,7 @@ class _CollectionHistoryPageState extends State<CollectionHistoryPage> {
               onChanged: (v)=>setState(()=>month=v??''),
             ),
             const SizedBox(height: 12),
-            if (list.isEmpty) const EmptyState(title:'No receipts', message:'No collection receipts match this month.', icon: Icons.receipt_long_outlined)
+            if (list.isEmpty) const EmptyState(title:'No receipts', message:'No collection receipts match your search or selected month.', icon: Icons.receipt_long_outlined)
             else ...list.map((r) {
               final p = r['payload'] is Map ? Map<String,dynamic>.from(r['payload']) : <String,dynamic>{};
               final status='${r['status'] ?? 'Pending'}';
@@ -485,6 +699,13 @@ class _CollectionHistoryPageState extends State<CollectionHistoryPage> {
                     Text('Collected ${money(p['amount'])} • ${p['method'] ?? ''}',style:const TextStyle(fontWeight:FontWeight.w800,color:navy)),
                     const SizedBox(height:10),
                     SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:()=>showModalBottomSheet(context:context,isScrollControlled:true,useSafeArea:true,builder:(_)=>ProvisionalReceiptSheet(controller:widget.controller,receipt:r)),icon:const Icon(Icons.print_outlined),label:const Text('Print / Reprint 58mm Receipt'))),
+                    const SizedBox(height:8),
+                    SizedBox(width:double.infinity,child:FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white),
+                      onPressed:()=>showModalBottomSheet(context:context,isScrollControlled:true,useSafeArea:true,builder:(_)=>DigitalReceiptShareSheet(receipt:r)),
+                      icon:const Icon(Icons.chat_rounded),
+                      label:const Text('WhatsApp / Share Digital Receipt'),
+                    )),
                   ]),
                 ),
               );
@@ -494,6 +715,178 @@ class _CollectionHistoryPageState extends State<CollectionHistoryPage> {
       ),
     );
   }
+}
+
+
+class DigitalReceiptShareSheet extends StatefulWidget {
+  final Map<String, dynamic> receipt;
+  const DigitalReceiptShareSheet({super.key, required this.receipt});
+  @override
+  State<DigitalReceiptShareSheet> createState() => _DigitalReceiptShareSheetState();
+}
+
+class _DigitalReceiptShareSheetState extends State<DigitalReceiptShareSheet> {
+  final GlobalKey _receiptKey = GlobalKey();
+  bool sharing = false;
+  String? message;
+
+  Future<void> shareImage() async {
+    setState(() { sharing = true; message = null; });
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final boundary = _receiptKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) throw Exception('Digital receipt is not ready yet.');
+      final image = await boundary.toImage(pixelRatio: 3.0);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw Exception('Unable to create receipt image.');
+      final bytes = data.buffer.asUint8List();
+      final receiptNo = '${widget.receipt['receipt_no'] ?? 'receipt'}'.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final file = XFile.fromData(bytes, mimeType: 'image/png', name: 'Khalid-Networks-$receiptNo.png');
+      await Share.shareXFiles(
+        [file],
+      );
+      if (mounted) setState(() => message = 'Receipt image is ready. Select WhatsApp or another app to share it.');
+    } catch (e) {
+      if (mounted) setState(() => message = 'Unable to share receipt: $e');
+    } finally {
+      if (mounted) setState(() => sharing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.receipt;
+    final p = r['payload'] is Map ? Map<String, dynamic>.from(r['payload']) : <String, dynamic>{};
+    final isPackage = p['package_upgrade'] == true;
+    final collector = '${r['collector_name'] ?? p['collector_name'] ?? ''}'.trim();
+    final reference = '${p['reference'] ?? ''}'.trim();
+    final previousBalance = int.tryParse('${r['previous_balance'] ?? p['previous_balance'] ?? 0}') ?? 0;
+    final previousPending = int.tryParse('${r['previous_pending'] ?? p['previous_pending'] ?? 0}') ?? 0;
+    final previousMonth = shortMonthLabel(r['previous_balance_month'] ?? p['previous_balance_month']);
+    final currentBill = r['current_bill'] ?? p['current_bill'] ?? 0;
+    final totalDue = r['total_due_before'] ?? p['total_due_before'] ?? 0;
+    final amountPaid = p['amount'] ?? p['new_amount'] ?? 0;
+    final remaining = r['provisional_balance'] ?? p['remaining_after'] ?? 0;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 14, 16, MediaQuery.of(context).padding.bottom + 20),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(width:44,height:5,margin:const EdgeInsets.only(bottom:16),decoration:BoxDecoration(color:const Color(0xFFD5DCE7),borderRadius:BorderRadius.circular(99))),
+          const Text('Digital Receipt', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: navy)),
+          const SizedBox(height: 12),
+          RepaintBoundary(
+            key: _receiptKey,
+            child: Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 22),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Center(
+                  child: Image.asset(
+                    'assets/khalid-networks-logo.png',
+                    height: 62,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Text('KHALID NETWORKS', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: navy)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'INTERNET BILL COLLECTION RECEIPT',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: navy, letterSpacing: .2),
+                ),
+                const SizedBox(height: 3),
+                Text(AppConfig.companyPhone, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Color(0xFF71809B), fontWeight: FontWeight.w700)),
+                const SizedBox(height: 16),
+                const Divider(height: 1, color: Color(0xFFDCE4EB)),
+                const SizedBox(height: 10),
+                _ReceiptLine('Receipt', '${r['receipt_no'] ?? ''}', strong: true),
+                if (collector.isNotEmpty) _ReceiptLine('Collector', collector),
+                _ReceiptLine('Date', receiptDateLabel(p['date'] ?? r['created_at'])),
+                const SizedBox(height: 6),
+                const Divider(height: 1, color: Color(0xFFE5EBF0)),
+                const SizedBox(height: 6),
+                _ReceiptLine('User', receiptTitleCase(r['customer_name'] ?? p['name']), strong: true),
+                _ReceiptLine('Village', '${r['village'] ?? ''}'),
+                _ReceiptLine('Bill month', shortMonthLabel(p['month'])),
+                _ReceiptLine('Method', '${p['method'] ?? 'Cash'}'),
+                if (reference.isNotEmpty) _ReceiptLine('Reference', reference),
+                const SizedBox(height: 6),
+                const Divider(height: 1, color: Color(0xFFE5EBF0)),
+                const SizedBox(height: 6),
+                if (previousBalance > 0) _ReceiptLine('Previous Balance', money(previousBalance)),
+                if (previousBalance > 0 && previousMonth.isNotEmpty) _ReceiptLine('Previous Month', previousMonth),
+                if (previousPending > 0) _ReceiptLine('Previous Pending', money(previousPending)),
+                _ReceiptLine('Current Bill', money(currentBill)),
+                _ReceiptLine('Total Due', money(totalDue)),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF2F8FD),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFD9E8F4)),
+                  ),
+                  child: Row(children: [
+                    const Expanded(child: Text('AMOUNT PAID', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: navy))),
+                    Text(money(amountPaid), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Color(0xFF0876B9))),
+                  ]),
+                ),
+                const SizedBox(height: 4),
+                if ((int.tryParse('${remaining}') ?? 0) > 0) _ReceiptLine('Remaining Balance', money(remaining), strong: true),
+                const SizedBox(height: 12),
+                const Divider(height: 1, color: Color(0xFFDCE4EB)),
+                const SizedBox(height: 12),
+                const Text('For complaints/support:', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Color(0xFF7C8996))),
+                const SizedBox(height: 2),
+                const Text('05828440008', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: navy, fontWeight: FontWeight.w900)),
+                const SizedBox(height: 10),
+                const Text('Thank you for your payment.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w900, color: navy)),
+              ]),
+            ),
+          ),
+          if (message != null) Padding(padding: const EdgeInsets.only(top:10), child: Text(message!, style: const TextStyle(color:navy,fontWeight:FontWeight.w700))),
+          const SizedBox(height:14),
+          SizedBox(height:54,child:FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.white),
+            onPressed: sharing ? null : shareImage,
+            icon: const Icon(Icons.chat_rounded),
+            label: Text(sharing ? 'Preparing receipt…' : 'Share on WhatsApp / Other Apps'),
+          )),
+        ]),
+      ),
+    );
+  }
+}
+
+class _ReceiptLine extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool strong;
+  const _ReceiptLine(this.label, this.value, {this.strong = false});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    decoration: const BoxDecoration(
+      border: Border(bottom: BorderSide(color: Color(0xFFE8EDF2), width: .8)),
+    ),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(
+        flex: 5,
+        child: Text(label, style: const TextStyle(color: Color(0xFF46515D), fontWeight: FontWeight.w500, fontSize: 12.5)),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        flex: 6,
+        child: Text(
+          value,
+          textAlign: TextAlign.right,
+          style: TextStyle(color: navy, fontWeight: strong ? FontWeight.w900 : FontWeight.w700, fontSize: strong ? 13.5 : 12.5),
+        ),
+      ),
+    ]),
+  );
 }
 
 class ProvisionalReceiptSheet extends StatefulWidget {
@@ -517,17 +910,77 @@ class _ProvisionalReceiptSheetState extends State<ProvisionalReceiptSheet> {
     } catch(e) { if(mounted)setState(()=>message=e.toString()); }
     finally { if(mounted)setState(()=>busy=false); }
   }
-  @override Widget build(BuildContext context){final r=widget.receipt;final p=r['payload'] is Map?Map<String,dynamic>.from(r['payload']):<String,dynamic>{};final status='${r['status']??'Pending'}';return Padding(padding:EdgeInsets.fromLTRB(18,18,18,MediaQuery.of(context).viewInsets.bottom+24),child:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    Container(width:44,height:5,margin:const EdgeInsets.only(bottom:18),decoration:BoxDecoration(color:const Color(0xFFD5DCE7),borderRadius:BorderRadius.circular(99))),
-    Text(p['package_upgrade']==true?'Package Changed Receipt':'Provisional Collection Receipt',style:const TextStyle(fontSize:22,fontWeight:FontWeight.w900,color:navy)),const SizedBox(height:6),
-    Text(AppConfig.companyPhone,textAlign:TextAlign.center,style:const TextStyle(fontWeight:FontWeight.w800,color:navy)),const SizedBox(height:6),
-    Text('${r['receipt_no']??''} • $status',style:TextStyle(color:status=='Approved'?green:status=='Rejected'?red:orange,fontWeight:FontWeight.w800)),const SizedBox(height:16),
-    AppCard(color:const Color(0xFFF7F9FD),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[_InfoRow(icon:Icons.person_outline,label:'User',value:'${r['customer_name']??p['name']??''}'),_InfoRow(icon:Icons.calendar_month_outlined,label:'Bill month',value:'${p['month']??''}'),if(p['package_upgrade']==true)_InfoRow(icon:Icons.upgrade_rounded,label:'Package',value:'${p['new_package']??p['package_name']??''}'),_InfoRow(icon:Icons.history_outlined,label:'Previous Balance',value:money(r['previous_balance'] ?? p['previous_balance'] ?? 0)),if('${r['previous_balance_month'] ?? p['previous_balance_month'] ?? ''}'.isNotEmpty)_InfoRow(icon:Icons.calendar_month_outlined,label:'Previous Balance Month',value:shortMonthLabel(r['previous_balance_month'] ?? p['previous_balance_month'])),if((int.tryParse('${r['previous_pending'] ?? p['previous_pending'] ?? 0}') ?? 0)>0)_InfoRow(icon:Icons.history_toggle_off,label:'Previous Pending',value:money(r['previous_pending'] ?? p['previous_pending'] ?? 0)),_InfoRow(icon:Icons.receipt_long_outlined,label:'Current Bill',value:money(r['current_bill'] ?? p['current_bill'] ?? 0)),_InfoRow(icon:Icons.account_balance_wallet_outlined,label:'Total Due',value:money(r['total_due_before'] ?? p['total_due_before'])),_InfoRow(icon:Icons.payments_outlined,label:'Amount Paid',value:money(p['amount'])),_InfoRow(icon:Icons.account_balance_wallet_outlined,label:'Remaining',value:money(r['provisional_balance'])),_InfoRow(icon:Icons.payment_outlined,label:'Method',value:'${p['method']??''}') ])),
-    const SizedBox(height:12),
-    if(status=='Pending' && p['package_upgrade']!=true) const Text('Pending Admin Approval: this receipt confirms field collection only. Official office posting happens after admin approval.',style:TextStyle(color:orange,fontWeight:FontWeight.w700)),
-    if(message!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text(message!,style:const TextStyle(color:navy))),const SizedBox(height:16),
-    SizedBox(height:54,child:FilledButton.icon(onPressed:busy?null:printReceipt,icon:const Icon(Icons.print_rounded),label:Text(busy?'Connecting…':'Print on 58mm Bluetooth Printer'))),
-  ])) );}
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.receipt;
+    final p = r['payload'] is Map ? Map<String,dynamic>.from(r['payload']) : <String,dynamic>{};
+    final status = '${r['status'] ?? 'Pending'}';
+    final statusColor = status == 'Approved' ? green : status == 'Rejected' ? red : orange;
+    final previous = r['previous_balance'] ?? p['previous_balance'] ?? 0;
+    final previousMonth = shortMonthLabel(r['previous_balance_month'] ?? p['previous_balance_month']);
+    final pending = r['previous_pending'] ?? p['previous_pending'] ?? 0;
+    bool positive(dynamic value) => (int.tryParse('$value') ?? 0) > 0;
+    return Container(
+      decoration: const BoxDecoration(color: Color(0xFFEAF5FC), borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+      child: SafeArea(top: false, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(child: Container(width: 42, height: 4, decoration: BoxDecoration(color: const Color(0xFFB7CBD9), borderRadius: BorderRadius.circular(8)))),
+          const SizedBox(height: 16),
+          const Text('Collection receipt', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: navy)),
+          const SizedBox(height: 6),
+          Center(child: StatusPill(status, color: statusColor)),
+          const SizedBox(height: 18),
+          Stack(children: [
+            Padding(padding: const EdgeInsets.fromLTRB(10, 18, 10, 12), child: ClipRect(child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.0, end: 1.0),
+              duration: MediaQuery.of(context).disableAnimations ? Duration.zero : const Duration(milliseconds: 3500),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) => Align(alignment: Alignment.topCenter, heightFactor: value, child: child),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFD8E6EF))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Image.asset('assets/khalid-networks-logo.png', height: 62, fit: BoxFit.contain),
+                  const SizedBox(height: 12),
+                  const Text('INTERNET BILL COLLECTION RECEIPT', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: navy)),
+                  Text('${r['receipt_no'] ?? ''}', textAlign: TextAlign.center, style: const TextStyle(color: navy)),
+                  const Divider(height: 24),
+                  _ReceiptLine('User', receiptTitleCase(r['customer_name'] ?? p['name']), strong: true),
+                  _ReceiptLine('Bill month', shortMonthLabel(p['month'])),
+                  _ReceiptLine('Date', receiptDateLabel(p['date'] ?? r['created_at'])),
+                  if (positive(previous)) _ReceiptLine('Previous Balance', money(previous)),
+                  if (positive(previous) && previousMonth.isNotEmpty) _ReceiptLine('Previous Month', previousMonth),
+                  if (positive(pending)) _ReceiptLine('Previous Pending', money(pending)),
+                  _ReceiptLine('Current Bill', money(r['current_bill'] ?? p['current_bill'] ?? 0)),
+                  _ReceiptLine('Total Due', money(r['total_due_before'] ?? p['total_due_before'])),
+                  const Divider(height: 24),
+                  const Text('AMOUNT PAID', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: navy)),
+                  Text(money(p['amount']), textAlign: TextAlign.center, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: navy)),
+                  const SizedBox(height: 8),
+                  _ReceiptLine('Remaining', money(r['provisional_balance'])),
+                  _ReceiptLine('Method', '${p['method'] ?? ''}'),
+                  const Divider(height: 24),
+                  const Text('Thank you for your payment.', textAlign: TextAlign.center, style: TextStyle(color: navy, fontWeight: FontWeight.w600)),
+                ]),
+              ),
+            ))),
+            Container(height: 24, decoration: BoxDecoration(color: const Color(0xFF18364D), borderRadius: BorderRadius.circular(12)), child: Center(child: Container(height: 5, margin: const EdgeInsets.symmetric(horizontal: 16), decoration: BoxDecoration(color: const Color(0xFF071C2B), borderRadius: BorderRadius.circular(6))))),
+          ]),
+          if (status == 'Pending') const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('Official posting is subject to admin approval.', textAlign: TextAlign.center, style: TextStyle(color: navy, fontSize: 12))),
+          if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(message!, style: const TextStyle(color: navy))),
+          const SizedBox(height: 12),
+          SizedBox(height: 54, child: FilledButton.icon(onPressed: busy ? null : printReceipt, icon: const Icon(Icons.print_rounded), label: Text(busy ? 'Connecting…' : 'Print receipt'))),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: busy ? null : () => showModalBottomSheet(context: context, isScrollControlled: true, useSafeArea: true, builder: (_) => DigitalReceiptShareSheet(receipt: r)), icon: const Icon(Icons.share_outlined), label: const Text('WhatsApp / Share')),
+          TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Done')),
+        ],
+      ))),
+    );
+  }
+
 }
 
 class ConnectionPage extends StatefulWidget {
@@ -558,13 +1011,15 @@ class _ConnectionPageState extends State<ConnectionPage> {
     if (villageId == null) return;
     setState(() { busy = true; error = null; });
     try {
-      await widget.controller.submitRequest({
+      final result = await widget.controller.submitOfflineCapableRequest({
         'kind':'connection','name':name.text.trim(),'phone':phone.text.trim(),'cnic':cnic.text.trim(),
         'village_id':villageId,'package':package.text.trim(),'fee':fee.text.trim(),'joined':todayIso(),
         'address':address.text.trim(),'notes':notes.text.trim(),
       });
       for (final c in [name,phone,cnic,package,fee,address,notes]) c.clear();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('New connection submitted for approval.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result['offline_queued'] == true
+          ? 'New connection saved offline. It will be submitted for admin approval automatically when internet returns.'
+          : 'New connection submitted for approval.')));
     } on ApiException catch (e) { setState(() => error = e.message); }
     finally { if (mounted) setState(() => busy = false); }
   }

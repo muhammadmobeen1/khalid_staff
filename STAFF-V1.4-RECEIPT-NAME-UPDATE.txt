@@ -1,0 +1,11 @@
+Khalid Networks Staff v1.4
+
+Changes:
+- Professional WhatsApp/digital receipt redesigned to match the printed receipt fields.
+- Digital receipt includes logo and clean bill-style layout.
+- Removed extra Status/Mobile fields from digital receipt because they are not on the thermal receipt.
+- Added Collector and Date to digital receipt to mirror the thermal receipt.
+- Added one-time staff customer-name correction on Bill Collection and Change Package screens.
+- One-time rule is enforced by the server; later name edits must be done by admin.
+- Offline queued collections/package changes preserve the corrected name and sync normally.
+- Existing thermal_printer.dart is unchanged.

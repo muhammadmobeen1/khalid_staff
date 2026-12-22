@@ -1,0 +1,12 @@
+Khalid Networks Staff v1.5
+
+Changes:
+- Bill Collection: one-time customer name correction option now remains visible when the server snapshot does not provide can_staff_edit_name.
+- Package Change: same one-time customer name correction behavior.
+- Server remains the authority for whether the one-time rename has already been used.
+- WhatsApp/native share sends only the generated receipt PNG. No pre-filled caption or subject.
+- Digital receipt always says INTERNET BILL COLLECTION RECEIPT.
+- Digital receipt no longer shows PACKAGE CHANGED or New Package.
+- Previous Balance appears only when greater than zero.
+- Remaining Balance appears only when greater than zero.
+- Thermal printer receipt code was not changed.

@@ -1,0 +1,10 @@
+Khalid Networks Staff v1.3 update
+
+- Payment sheet asks for mobile number only when the customer record has no phone.
+- Missing phone is required and validated locally before online/offline collection.
+- Offline queue carries customer_phone; when synced the server saves it to customers.phone before creating the normal approval request.
+- Existing payment/admin approval workflow is unchanged.
+- Existing 58mm thermal receipt renderer is unchanged.
+- Collection Receipts history now has WhatsApp / Share Digital Receipt.
+- Digital receipt is generated as a PNG image and shared through the native Android/iOS share sheet.
+- Future bills/snapshots already contain the saved phone, so the field no longer appears as required.

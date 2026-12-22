@@ -1,0 +1,9 @@
+Khalid Networks Staff v1.6
+
+Collection Receipts History:
+- Added customer-name search.
+- Search is case-insensitive and matches partial customer names.
+- Search works together with the existing month filter.
+- Clear-search button appears when text is entered.
+- Reprint / WhatsApp share / receipt data flow unchanged.
+- No server/API/database changes are required for this feature.
