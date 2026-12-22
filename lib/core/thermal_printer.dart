@@ -29,6 +29,7 @@ class ThermalPrinterService {
     required BluetoothInfo printer,
     required Map<String, dynamic> receipt,
     required String collector,
+    void Function()? onSending,
   }) async {
     await _ensureBluetoothPermission();
     var connected = await PrintBluetoothThermal.connectionStatus;
@@ -40,7 +41,6 @@ class ThermalPrinterService {
     final profile = await CapabilityProfile.load();
     final g = Generator(PaperSize.mm58, profile);
     final p = receipt['payload'] is Map ? Map<String,dynamic>.from(receipt['payload']) : <String,dynamic>{};
-    final status = '${receipt['status'] ?? 'Pending'}';
     final isUpgrade = p['package_upgrade'] == true;
     final cents = int.tryParse('${p['amount'] ?? 0}') ?? 0;
     final balance = int.tryParse('${receipt['provisional_balance'] ?? 0}') ?? 0;
@@ -128,7 +128,12 @@ class ThermalPrinterService {
     bytes.addAll(g.text('05828440008', styles: const PosStyles(align: PosAlign.center, bold: true)));
     bytes.addAll(g.feed(1));
     bytes.addAll(g.text('Thank you for your payment.', styles: const PosStyles(align: PosAlign.center, bold: true)));
+    bytes.addAll(g.hr());
+    bytes.addAll(g.text('Need a similar billing software?', styles: const PosStyles(align: PosAlign.center)));
+    bytes.addAll(g.text('Contact Developer', styles: const PosStyles(align: PosAlign.center)));
+    bytes.addAll(g.text('0307-8929774', styles: const PosStyles(align: PosAlign.center, bold: true)));
     bytes.addAll(g.feed(3));
+    onSending?.call();
     final ok = await PrintBluetoothThermal.writeBytes(bytes);
     if (!ok) throw ThermalPrinterException('Printer did not accept the receipt. Check paper and Bluetooth connection.');
   }

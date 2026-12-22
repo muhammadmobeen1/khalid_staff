@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Connect to your paired thermal receipt printer.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock your saved Khalid Networks staff session with Face ID.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a staff profile photo.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Share your work location while on duty.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

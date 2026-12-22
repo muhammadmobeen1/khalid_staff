@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -27,6 +26,13 @@ class AppController extends ChangeNotifier {
         offlineStore = localStore ?? OfflineStore();
 
   bool booting = true;
+  bool biometricEnabled = false;
+
+  Future<void> setBiometricEnabled(bool value) async {
+    await store.setBiometricEnabled(value);
+    biometricEnabled = value;
+    notifyListeners();
+  }
   bool busy = false;
   bool syncing = false;
   bool online = true;
@@ -34,6 +40,7 @@ class AppController extends ChangeNotifier {
   String? token;
   Map<String, dynamic>? payload;
   Timer? _gpsTimer;
+  bool _maintaining = false;
   bool tracking = false;
   List<Map<String, dynamic>> _offlineQueue = <Map<String, dynamic>>[];
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
@@ -49,6 +56,10 @@ class AppController extends ChangeNotifier {
   List<Map<String, dynamic>> get expenseRequests => mapList(work['expense_requests']);
   List<Map<String, dynamic>> get assignedAssets => mapList(work['assigned_assets']);
   Map<String, dynamic> get summary => Map<String, dynamic>.from(work['summary'] ?? const {});
+  int get pendingApprovalCents => awaitingApprovalCents(
+    work['requests'],
+    fallback: summary['pending_amount'],
+  );
   String get name => '${payload?['name'] ?? profile['name'] ?? 'Staff'}';
   String get photoUrl => '${payload?['photo_url'] ?? ''}';
   bool get sharing => (payload?['sharing'] ?? 0).toString() == '1';
@@ -122,6 +133,13 @@ class AppController extends ChangeNotifier {
   Future<void> initialize() async {
     _offlineQueue = await offlineStore.readQueue();
     token = await store.read();
+    if (token != null && token!.isNotEmpty) {
+      try {
+        biometricEnabled = await store.biometricEnabled();
+      } catch (_) {
+        biometricEnabled = true;
+      }
+    }
     final cached = await offlineStore.readSnapshot();
     if (token != null && token!.isNotEmpty && cached != null) payload = cached;
 
@@ -129,11 +147,12 @@ class AppController extends ChangeNotifier {
       final result = await _connectivity.checkConnectivity();
       online = !_isNoConnectivity(result);
       if (token != null && token!.isNotEmpty && online) {
-        await _syncPendingInternal(refreshAfter: false);
-        final fresh = await api.post({'action': 'snapshot', 'session_token': token});
+        await _upgradeLegacySession();
+        final fresh = await _authorizedPost({'action': 'snapshot'});
         payload = fresh;
         await offlineStore.saveSnapshot(fresh);
         error = null;
+        await _syncPendingInternal(refreshAfter: true);
       } else if (token == null || token!.isEmpty) {
         token = null;
       }
@@ -141,6 +160,7 @@ class AppController extends ChangeNotifier {
       if (_isAuthError(e)) {
         token = null;
         payload = null;
+        biometricEnabled = false;
         await store.clear();
         await offlineStore.clearSnapshot();
       } else {
@@ -165,7 +185,8 @@ class AppController extends ChangeNotifier {
       online = nowOnline;
       if (changed) notifyListeners();
       if (nowOnline && signedIn) {
-        await syncPending();
+        await maintainSession();
+        if (signedIn && online) await syncPending();
       }
     });
   }
@@ -174,10 +195,79 @@ class AppController extends ChangeNotifier {
       results.isEmpty || results.every((r) => r == ConnectivityResult.none);
 
   bool _isAuthError(ApiException e) =>
-      (e.status ?? 0) == 400 && e.message.toLowerCase().contains('sign in');
+      e.status == 401 || ((e.status == 400 || e.status == 403) && e.message.toLowerCase().contains('sign in'));
 
   bool _isConnectivityError(ApiException e) =>
       e.status == null && e.message.toLowerCase().contains('unable to connect');
+
+  // Auth failures are not connectivity failures: never convert a revoked
+  // session into an offline collection or mark already queued items rejected.
+  Future<Map<String, dynamic>> _authorizedPost(Map<String, dynamic> data) async {
+    final used = token;
+    if (used == null || used.isEmpty) throw ApiException('Please sign in again.', 401);
+    try {
+      final result = await api.post({...data, 'session_token': used});
+      if (token != used) {
+        throw ApiException('Session changed. Check your receipt history before retrying.', 409);
+      }
+      return result;
+    } on ApiException catch (e) {
+      if (_isAuthError(e) && token == used) {
+        error = e.message;
+        await logout(localOnly: true);
+      }
+      rethrow;
+    }
+  }
+
+  // Only used during startup, before new work is submitted. The old token
+  // is not discarded until its replacement has been saved securely.
+  Future<void> _upgradeLegacySession() async {
+    final old = token;
+    if (old == null || old.startsWith('kns2_')) return;
+    Map<String, dynamic> result;
+    try {
+      result = await _authorizedPost({'action': 'session_upgrade'});
+    } on ApiException catch (e) {
+      if (e.status == 400 && e.message.toLowerCase().contains('unknown mobile app action')) return;
+      rethrow;
+    }
+    final replacement = '${result['session_token'] ?? ''}';
+    if (!RegExp(r'^kns2_[a-f0-9]{64}$').hasMatch(replacement)) {
+      throw ApiException('Server did not return an upgraded staff session.');
+    }
+    if (token != old) return;
+    await store.write(replacement);
+    token = replacement;
+  }
+
+  // A lightweight authenticated request renews the 90-day inactivity
+  // window without reloading the whole billing snapshot every few minutes.
+  Future<void> maintainSession() async {
+    if (!signedIn || _maintaining || booting) return;
+    final current = token;
+    if (current == null || !current.startsWith('kns2_')) return;
+    _maintaining = true;
+    try {
+      if (!online && _isNoConnectivity(await _connectivity.checkConnectivity())) return;
+      if (token != current) return;
+      await _authorizedPost({'action': 'session_ping'});
+      if (!online && token == current) {
+        online = true;
+        notifyListeners();
+        await syncPending();
+      }
+    } on ApiException catch (e) {
+      if (_isConnectivityError(e) && token == current) {
+        online = false;
+        notifyListeners();
+      }
+    } catch (_) {
+      // A transient connectivity plugin failure must not clear a valid session.
+    } finally {
+      _maintaining = false;
+    }
+  }
 
   Future<bool> login(String username, String password) async {
     busy = true;
@@ -195,7 +285,7 @@ class AppController extends ChangeNotifier {
       payload = data;
       online = true;
       await store.write(issued);
-      await offlineStore.saveSnapshot(data);
+      await offlineStore.saveSnapshot(Map<String, dynamic>.from(data)..remove('session_token'));
       await syncPending();
       return true;
     } on ApiException catch (e) {
@@ -217,7 +307,8 @@ class AppController extends ChangeNotifier {
     }
     try {
       await _syncPendingInternal(refreshAfter: false);
-      final fresh = await api.post({'action': 'snapshot', 'session_token': token});
+      if (token == null) return;
+      final fresh = await _authorizedPost({'action': 'snapshot'});
       payload = fresh;
       await offlineStore.saveSnapshot(fresh);
       error = null;
@@ -228,7 +319,7 @@ class AppController extends ChangeNotifier {
         error = null;
       } else {
         error = e.message;
-        if (_isAuthError(e)) await logout(localOnly: true);
+        if (_isAuthError(e) && token != null) await logout(localOnly: true);
       }
     }
     notifyListeners();
@@ -237,10 +328,10 @@ class AppController extends ChangeNotifier {
   Future<Map<String, dynamic>> action(String action, [Map<String, dynamic> extra = const {}]) async {
     if (token == null) throw ApiException('Please sign in again.');
     if (!online) throw ApiException('This action needs internet. Your downloaded bills and offline collections are still available.');
-    final data = await api.post({'action': action, 'session_token': token, ...extra});
+    final data = await _authorizedPost({'action': action, ...extra});
     if (data['work'] != null) {
       payload = data;
-      await offlineStore.saveSnapshot(data);
+      await offlineStore.saveSnapshot(Map<String, dynamic>.from(data)..remove('session_token'));
     }
     notifyListeners();
     return data;
@@ -257,12 +348,13 @@ class AppController extends ChangeNotifier {
   }) async {
     if (token == null) throw ApiException('Please sign in again.');
     final stableKey = requestKey();
+    final submittingToken = token;
+    final submittingOwner = _ownerKey;
 
     if (online) {
       try {
-        final result = await api.post({
+        final result = await _authorizedPost({
           'action': 'submit_request',
-          'session_token': token,
           'request_key': stableKey,
           ...data,
         });
@@ -278,10 +370,13 @@ class AppController extends ChangeNotifier {
       }
     }
 
+    if (token != submittingToken) {
+      throw ApiException('Session changed. Check your receipt history before retrying.', 409);
+    }
     final localReceipt = bill == null ? null : _buildLocalReceipt(data, bill, packageName: packageName);
     final item = <String, dynamic>{
       'local_id': 'OFF-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(999999)}',
-      'owner_key': _ownerKey,
+      'owner_key': submittingOwner,
       'request_key': stableKey,
       'kind': '${data['kind'] ?? ''}',
       'data': Map<String, dynamic>.from(data),
@@ -366,6 +461,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> _syncPendingInternal({required bool refreshAfter}) async {
     if (token == null || syncing) return;
+    final syncingToken = token;
     final mine = _offlineQueue.where((q) =>
         '${q['owner_key'] ?? ''}' == _ownerKey && '${q['status'] ?? 'pending'}' == 'pending').toList();
     if (mine.isEmpty) return;
@@ -374,12 +470,12 @@ class AppController extends ChangeNotifier {
     var submittedAny = false;
     try {
       for (final item in mine) {
+        if (token != syncingToken) break;
         final data = item['data'];
         if (data is! Map) continue;
         try {
-          await api.post({
+          await _authorizedPost({
             'action': 'submit_request',
-            'session_token': token,
             'request_key': '${item['request_key']}',
             ...Map<String, dynamic>.from(data),
           });
@@ -387,6 +483,11 @@ class AppController extends ChangeNotifier {
           submittedAny = true;
           await offlineStore.saveQueue(_offlineQueue);
         } on ApiException catch (e) {
+          if (_isAuthError(e) || e.status == 409) {
+            // Do not mark a financial request as rejected because its
+            // authentication failed. Retain the same request key for retry.
+            break;
+          }
           if (_isConnectivityError(e)) {
             online = false;
             break;
@@ -399,9 +500,9 @@ class AppController extends ChangeNotifier {
           break;
         }
       }
-      if (refreshAfter && online && submittedAny && token != null) {
+      if (refreshAfter && online && submittedAny && token == syncingToken) {
         try {
-          final fresh = await api.post({'action': 'snapshot', 'session_token': token});
+          final fresh = await _authorizedPost({'action': 'snapshot'});
           payload = fresh;
           await offlineStore.saveSnapshot(fresh);
         } on ApiException catch (e) {
@@ -429,6 +530,7 @@ class AppController extends ChangeNotifier {
     }
     token = null;
     payload = null;
+    biometricEnabled = false;
     await store.clear();
     await offlineStore.clearSnapshot();
     notifyListeners();

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-const navy = Color(0xFF0A1B3A);
-const blue = Color(0xFF2878FF);
-const purple = Color(0xFF6C4CFF);
-const green = Color(0xFF12B76A);
-const red = Color(0xFFFF5A5F);
-const amber = Color(0xFFFFAE2B);
+const navy = Color(0xFF103B80);
+const blue = Color(0xFF1767DB);
+const purple = Color(0xFF4377C5);
+const green = Color(0xFF109B60);
+const red = Color(0xFFD44A4A);
+const amber = Color(0xFFD68B13);
 // Backward-compatible alias used by receipt/history UI.
 const orange = amber;
 
@@ -21,15 +21,16 @@ class AppCard extends StatelessWidget {
     final body = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: color ?? Colors.white,
-        borderRadius: BorderRadius.circular(22),
+        color: color,
+        gradient: color == null ? const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white, Color(0xFFF6FAFF)]) : null,
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE4EAF3)),
-        boxShadow: const [BoxShadow(color: Color(0x110A1B3A), blurRadius: 18, offset: Offset(0, 8))],
+        boxShadow: const [BoxShadow(color: Color(0x110A1B3A), blurRadius: 12, offset: Offset(0, 4))],
       ),
       child: child,
     );
     if (onTap == null) return body;
-    return InkWell(borderRadius: BorderRadius.circular(22), onTap: onTap, child: body);
+    return InkWell(borderRadius: BorderRadius.circular(18), onTap: onTap, child: body);
   }
 }
 
@@ -48,13 +49,13 @@ class StatCard extends StatelessWidget {
         Container(
           width: 42,
           height: 42,
-          decoration: BoxDecoration(color: accent.withOpacity(.12), borderRadius: BorderRadius.circular(14)),
+          decoration: BoxDecoration(color: accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(14)),
           child: Icon(icon, color: accent),
         ),
-        const SizedBox(height: 14),
-        Text(label, style: const TextStyle(color: Color(0xFF71809B), fontSize: 13)),
+        const SizedBox(height: 8),
+        Text(label, style: const TextStyle(color: Color(0xFF51647F), fontSize: 13)),
         const SizedBox(height: 5),
-        Text(value, style: const TextStyle(color: navy, fontSize: 23, fontWeight: FontWeight.w800)),
+        FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: const TextStyle(color: navy, fontSize: 23, fontWeight: FontWeight.w800))),
       ]),
     );
   }
@@ -69,7 +70,7 @@ class StatusPill extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: color.withOpacity(.12),
+          color: color.withValues(alpha: .12),
           borderRadius: BorderRadius.circular(30),
         ),
         child: Text(
@@ -97,7 +98,7 @@ class EmptyState extends StatelessWidget {
         const SizedBox(height: 14),
         Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: navy)),
         const SizedBox(height: 6),
-        Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF71809B), height: 1.4)),
+        Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF51647F), height: 1.4)),
       ]),
     ),
   );
@@ -114,3 +115,79 @@ InputDecoration fieldDecoration(String label, {String? hint, IconData? icon}) =>
   focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: blue, width: 1.6)),
   contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
 );
+
+/// Lightweight background, no continuous blur or image decoding.
+class NetworkBackdrop extends StatelessWidget {
+  final Widget child;
+  const NetworkBackdrop({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+    const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xFFE7F0FC), Color(0xFFF1F5FA), Color(0xFFF6F9FC)]))),
+    Positioned(top: -76, right: -60, child: IgnorePointer(child: Container(
+      width: 220, height: 220, decoration: BoxDecoration(shape: BoxShape.circle,
+        color: const Color(0xFFE5EFFC), border: Border.all(color: Colors.white, width: 2))))),
+    Positioned(bottom: 24, left: -58, child: IgnorePointer(child: Container(
+      width: 155, height: 155, decoration: BoxDecoration(shape: BoxShape.circle,
+        color: const Color(0xFFE8F1FD), border: Border.all(color: Colors.white, width: 2))))),
+    child,
+  ]);
+}
+
+class EntryMotion extends StatelessWidget {
+  final Widget child;
+  final int milliseconds;
+  const EntryMotion({super.key, required this.child, this.milliseconds = 380});
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: MediaQuery.of(context).disableAnimations ? Duration.zero : Duration(milliseconds: milliseconds),
+    curve: Curves.easeOutCubic,
+    builder: (_, value, content) => Opacity(opacity: value,
+      child: Transform.translate(offset: Offset(0, 14 * (1-value)), child: content)),
+    child: child,
+  );
+}
+
+class CustomerAvatar extends StatelessWidget {
+  final String name;
+  const CustomerAvatar({super.key, required this.name});
+  @override
+  Widget build(BuildContext context) {
+    final display = name.trim();
+    return Container(width: 46, height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: const Color(0xFFE8F1FF), borderRadius: BorderRadius.circular(14)),
+      child: Text(display.isEmpty ? '?' : display[0].toUpperCase(), style: const TextStyle(
+        color: blue, fontSize: 20, fontWeight: FontWeight.w800)));
+  }
+}
+
+class NavyPanel extends StatelessWidget {
+  final Widget child;
+  const NavyPanel({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(17),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+        colors: [Color(0xFF103B80), Color(0xFF1767DB)]),
+      borderRadius: BorderRadius.circular(18),
+      boxShadow: const [BoxShadow(color: Color(0x29103B80), blurRadius: 16, offset: Offset(0, 6))]),
+    child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: child),
+  );
+}
+
+class DeveloperReceiptFooter extends StatelessWidget {
+  const DeveloperReceiptFooter({super.key});
+  @override
+  Widget build(BuildContext context) => const Column(children: [
+    Divider(height: 24, color: Color(0xFFDCE4EB)),
+    Text('Need a similar billing software?', textAlign: TextAlign.center,
+      style: TextStyle(color: Color(0xFF51647F), fontSize: 11)),
+    SizedBox(height: 3),
+    Text('Contact Developer', style: TextStyle(color: navy, fontSize: 12, fontWeight: FontWeight.w700)),
+    Text('0307-8929774', style: TextStyle(color: navy, fontSize: 14, fontWeight: FontWeight.w900)),
+  ]);
+}

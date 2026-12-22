@@ -1,0 +1,39 @@
+KHALID NETWORKS STAFF v1.9.1+10 — APP-ONLY UPDATE
+================================================
+Requires the previously installed v1.9 app and v1.9 server update.
+
+1. Back up your Flutter project.
+2. Extract this ZIP into C:\KhalidNetworks\khalid_networks_staff.
+   Merge lib and test folders; replace only the included files.
+3. Run:
+   flutter pub get
+   flutter analyze
+   flutter test
+   flutter build apk --release
+4. Install as an app update with the existing application ID/signing key.
+   Do not uninstall or clear app data, especially with unsynced work.
+
+FIXES:
+- Awaiting approval totals the server snapshot's submitted requests for
+  the signed-in staff account: Pending payment and package_upgrade cash
+  amounts. Each request counts once, in integer paisa. Both amount and
+  new_amount are not added for the same package change. Approved,
+  rejected, connection monthly fees, complaints and expense requests
+  are excluded. Locally queued work is not counted until submitted.
+  If an old cached response has no request list, the old summary is used.
+  Compare with the same staff account's pending financial requests on
+  the server, not the company-wide total. Pull to refresh Home (or tap
+  the refresh icon) after admin reviews; offline shows last downloaded data.
+- New Connection accepts only digits: mobile exactly 11 starting with
+  03, CNIC exactly 13. Formatting strips separators on paste. Input
+  counters and limits are visible. Invalid details block both Continue
+  and final Submit, including offline submissions.
+- No server files, SQL migration, payment posting, approval workflow,
+  receipt, thermal printer, session handling or package selection logic
+  changed.
+
+VALIDATION:
+- ZIP integrity and changed-source structural checks completed.
+- Flutter tests for totals and validators included; Flutter SDK is not
+  installed in the editing environment, so run flutter analyze and
+  flutter test locally before deployment.

@@ -1,7 +1,7 @@
 name: khalid_networks_staff
 description: Khalid Networks Staff mobile application.
 publish_to: 'none'
-version: 1.4.0+6
+version: 1.9.1+10
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   cupertino_icons: ^1.0.8
   http: ^1.2.2
+  local_auth: 2.3.0
   flutter_secure_storage: ^9.2.2
   geolocator: ^13.0.2
   image_picker: ^1.1.2

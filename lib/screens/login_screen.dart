@@ -20,7 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> signIn() async {
-    if (user.text.trim().isEmpty || pass.text.isEmpty) return;
+    if (widget.controller.busy || user.text.trim().isEmpty || pass.text.isEmpty) return;
     await widget.controller.login(user.text, pass.text);
     if (mounted) setState(() {});
   }
@@ -28,14 +28,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFFF0F8FF), Color(0xFFF6F3FF), Color(0xFFEAFBF4)],
-          ),
-        ),
+      body: NetworkBackdrop(
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -43,14 +36,14 @@ class _LoginScreenState extends State<LoginScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 430),
                 child: Column(children: [
-                  Image.asset('assets/khalid-networks-logo.png', height: 84, fit: BoxFit.contain),
+                  EntryMotion(milliseconds: 900, child: Image.asset('assets/khalid-networks-logo.png', height: 84, fit: BoxFit.contain)),
                   const SizedBox(height: 24),
-                  AppCard(
+                  EntryMotion(milliseconds: 1100, child: AppCard(
                     padding: const EdgeInsets.all(24),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      const Text('Staff Sign In', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900, color: navy)),
+                      const Text('Welcome back', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900, color: navy)),
                       const SizedBox(height: 6),
-                      const Text('Use the Staff ID and password provided by your office.', style: TextStyle(color: Color(0xFF71809B), height: 1.4)),
+                      const Text('Sign in to your staff workspace.', style: TextStyle(color: Color(0xFF51647F), height: 1.4)),
                       const SizedBox(height: 24),
                       TextField(
                         controller: user,
@@ -86,9 +79,9 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ]),
-                  ),
+                  )),
                   const SizedBox(height: 20),
-                  const Text('Khalid Networks • Fast • Reliable • Always Connected', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF71809B), fontSize: 12)),
+                  const Text('Khalid Networks · Staff workspace', textAlign: TextAlign.center, style: TextStyle(color: Color(0xFF51647F), fontSize: 12)),
                 ]),
               ),
             ),

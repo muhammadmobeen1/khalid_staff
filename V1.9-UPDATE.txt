@@ -1,0 +1,43 @@
+KHALID NETWORKS STAFF v1.9.0+9 — APP SOURCE UPDATE
+=================================================
+Base: v1.8 Premium Animated + Analyze Cleanup.
+
+INSTALL:
+1. Preserve your current project and any unsynced collections. Back up the
+   project folder. Apply the matching Server Update first (separate ZIP).
+2. Extract this ZIP into C:\KhalidNetworks\khalid_networks_staff.
+   Merge the lib and test folders and replace only the included files.
+   Do not delete the existing project or app data.
+3. Run in PowerShell:
+     flutter pub get
+     flutter analyze
+     flutter test
+     flutter build apk --release
+4. Install as an update with the existing signing key/application ID.
+   For iOS, use your existing signed IPA build workflow and provisioning.
+5. If the previous session was already revoked, sign in once again. The
+   same staff account's pending offline requests remain stored on device.
+   Do not uninstall or clear app data when pending collections exist.
+
+CHANGES:
+- Independent persistent tokens + five-minute foreground keepalive.
+- Receipt preview reveals continuously over 3.5 seconds (unless system
+  Reduce Motion is enabled). Physical printing retains its 3.5s animation.
+- Account details and permission grants presented in separate tiles/badges.
+- Active package dropdown with admin-controlled, read-only fee; last
+  downloaded packages are available offline. Changed prices are rejected
+  by the matching server API instead of silently modifying a request.
+- Existing approval, bill calculation, offline queue, receipt data, printer
+  settings, WhatsApp sharing and app identifiers remain intact.
+
+BEFORE ROLLING OUT:
+- Test one staff account: login, background/resume, login on another device,
+  then collect a test payment on first device. Confirm approval appears once.
+- Confirm full/partial amounts, offline queue sync, phone/name update,
+  receipt search, thermal print and share still match your existing behavior.
+- Compare the paper preview timing and Profile layout on your actual phone.
+- Verify New Connection displays the admin's active packages and exact fees.
+  Check both normal submission and offline sync after an admin price change.
+- Verify deliberate admin access reset/deactivation still blocks the account.
+- Run flutter analyze/test on the actual project before deploying.
+  The current editing environment has no Flutter SDK or connected printer.
